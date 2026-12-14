@@ -26,6 +26,7 @@ struct example_params {
     std::string mmproj;
     std::vector<std::string> images;
     std::vector<std::string> positions; // parallel to images, may be empty
+    std::vector<std::string> parts;     // parallel to images, may be empty
     std::string prompt;
     int n_predict = 128;
     int n_ctx     = 8192;
@@ -64,6 +65,15 @@ static bool parse_args(int argc, char ** argv, example_params & p) {
                 if (comma == std::string::npos) break;
                 pos = comma + 1;
             }
+        } else if (a == "--image-parts") {
+            const std::string v = next("--image-parts");
+            size_t pos = 0;
+            while (true) {
+                const size_t comma = v.find(',', pos);
+                p.parts.push_back(v.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos));
+                if (comma == std::string::npos) break;
+                pos = comma + 1;
+            }
         } else if (a == "--image-positions") {
             const std::string v = next("--image-positions");
             size_t pos = 0;
@@ -92,9 +102,37 @@ static bool parse_args(int argc, char ** argv, example_params & p) {
     }
     if (!p.positions.empty() && p.positions.size() != p.images.size()) {
         fprintf(stderr, "error: --image-positions needs one entry per --image\n");
+    }
+    if (!p.parts.empty() && p.parts.size() != p.images.size()) {
+        fprintf(stderr, "error: --image-parts needs one entry per --image\n");
         return false;
     }
     return true;
+}
+
+// text parts file: one "<n_tokens>\t<text>" line per part, the text may be empty
+static bool load_text_parts(const std::string & path,
+        std::vector<mtmd_bitmap_text_part> & parts, std::vector<std::string> & texts) {
+    std::ifstream f(path);
+    if (!f) {
+        fprintf(stderr, "error: cannot open text parts file %s\n", path.c_str());
+        return false;
+    }
+    std::string line;
+    while (std::getline(f, line)) {
+        if (line.empty()) {
+            continue;
+        }
+        const size_t tab = line.find('\t');
+        const int n = atoi(line.substr(0, tab).c_str());
+        if (n <= 0) {
+            fprintf(stderr, "error: bad token count in %s: %s\n", path.c_str(), line.c_str());
+            return false;
+        }
+        texts.push_back(tab == std::string::npos ? std::string() : line.substr(tab + 1));
+        parts.push_back(mtmd_bitmap_text_part{n, texts.back().c_str()});
+    }
+    return !parts.empty();
 }
 
 // returns false when the file cannot be read; the caller decides whether that is fatal
@@ -183,6 +221,15 @@ int main(int argc, char ** argv) {
             const mtmd_positions pos{n_dims, n_patches, pos_storage.back().data()};
             mtmd_bitmap_set_positions(res.bitmap, &pos);
             printf("[info] %s: %d dims x %d patches\n", p.positions[i].c_str(), n_dims, n_patches);
+        }
+        if (!p.parts.empty() && !p.parts[i].empty()) {
+            std::vector<mtmd_bitmap_text_part> parts;
+            std::vector<std::string> texts;
+            if (!load_text_parts(p.parts[i], parts, texts)) {
+                return 1;
+            }
+            mtmd_bitmap_set_text_parts(res.bitmap, parts.data(), parts.size());
+            printf("[info] %s: %zu text parts\n", p.parts[i].c_str(), parts.size());
         }
         bitmaps.push_back(res.bitmap);
     }
