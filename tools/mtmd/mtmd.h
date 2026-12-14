@@ -221,6 +221,15 @@ MTMD_API void         mtmd_bitmap_set_is_video(mtmd_bitmap * bitmap, bool is_vid
 // transcript of an audio bitmap is optional, some TTS models use it to clone the speaker voice more closely (--tts-speaker-text)
 MTMD_API void         mtmd_bitmap_set_transcript(mtmd_bitmap * bitmap, const char * transcript);
 
+// optional caller-supplied positions for the vision encoder, overriding the default grid
+struct mtmd_positions {
+    int32_t n_dims;     // int32 values per patch
+    int32_t n_patches;
+    const int32_t * data; // block layout: dim k occupies data[k * n_patches ... ]
+};
+
+MTMD_API void mtmd_bitmap_set_positions(mtmd_bitmap * bitmap, const mtmd_positions * positions);
+
 // mtmd_bitmap lazy
 //
 // this is a special bitmap that:

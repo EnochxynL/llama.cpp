@@ -3051,6 +3051,26 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
             GGML_ABORT("Unknown projector type");
     }
 
+    // caller-supplied positions replace the per-projector default
+    if (!imgs.entries[0].positions.empty()) {
+        ggml_tensor * pos_t = ggml_graph_get_tensor(gf, "positions");
+        if (pos_t == nullptr) {
+            LOG_ERR("%s: positions supplied but the graph has no positions input\n", __func__);
+            return false;
+        }
+        const int n_dims = (int) imgs.entries[0].positions_n_dims;
+        const int n_patches_sup = (int) imgs.entries[0].positions.size() / n_dims;
+        if (n_dims <= 0 || ggml_nelements(pos_t) != (int64_t) imgs.entries[0].positions.size() ||
+                n_patches_sup != num_patches) {
+            LOG_ERR("%s: positions mismatch: tensor has %lld values, supplied %zu (n_dims=%d, n_patches=%d, model expects %d patches)\n",
+                    __func__, (long long) ggml_nelements(pos_t), imgs.entries[0].positions.size(),
+                    n_dims, n_patches_sup, num_patches);
+            return false;
+        }
+        std::vector<int32_t> v(imgs.entries[0].positions.begin(), imgs.entries[0].positions.end());
+        set_input_i32("positions", v);
+    }
+
     mtmd_backend_cpu_set_n_threads(backends.backend_cpu, params->n_threads);
 
     auto status = ggml_backend_sched_graph_compute(backends.sched.get(), gf);

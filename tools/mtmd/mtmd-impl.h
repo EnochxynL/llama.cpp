@@ -888,6 +888,10 @@ struct mtmd_image_f32 {
     // separators appended after the image tokens
     mtmd_suffix_type suffix_type = MTMD_SUFFIX_NONE;
 
+    // optional caller-supplied positions, block layout, see mtmd_bitmap_set_positions()
+    std::vector<int32_t> positions;
+    int32_t positions_n_dims = 0;
+
     // tile grid of the image group this entry belongs to
     // llava-next "anyres" (Granite4 Vision): the whole grid is encoded and assembled in a single graph
     // MiniCPM-V 4.7: set on the overview entry, the decoder positions of all tiles are derived from it
