@@ -205,8 +205,7 @@ struct mtmd_bitmap {
     bool mergeable = false; // [QWEN_VIDEO] set only on frames of the same video
     bool is_video  = false; // see mtmd_bitmap_set_is_video()
     std::string transcript; // see mtmd_bitmap_set_transcript()
-    std::vector<int32_t> positions; // optional, see mtmd_bitmap_set_positions()
-    int32_t positions_n_dims = 0;
+    mtmd_positions_data positions; // optional, see mtmd_bitmap_set_positions()
 
     // lazy-loaded bitmap
     mtmd_bitmap_lazy_callback lazy_callback = nullptr;
@@ -1991,7 +1990,6 @@ struct mtmd_tokenizer {
                 // move entries and grid dimensions to the "global" preproc_out
                 if (tmp_preproc_out.entries.size() == 1) {
                     tmp_preproc_out.entries[0].positions = bmp->positions;
-                    tmp_preproc_out.entries[0].positions_n_dims = bmp->positions_n_dims;
                 }
                 for (auto & entry : tmp_preproc_out.entries) {
                     preproc_out.entries.emplace_back(std::move(entry));
@@ -4967,13 +4965,12 @@ void mtmd_bitmap_set_transcript(mtmd_bitmap * bitmap, const char * transcript) {
 
 void mtmd_bitmap_set_positions(mtmd_bitmap * bitmap, const mtmd_positions * positions) {
     if (positions == nullptr || positions->data == nullptr || positions->n_dims <= 0 || positions->n_patches <= 0) {
-        bitmap->positions.clear();
-        bitmap->positions_n_dims = 0;
+        bitmap->positions = {};
         return;
     }
     const size_t n = (size_t) positions->n_dims * positions->n_patches;
-    bitmap->positions.assign(positions->data, positions->data + n);
-    bitmap->positions_n_dims = positions->n_dims;
+    bitmap->positions.n_dims = positions->n_dims;
+    bitmap->positions.data.assign(positions->data, positions->data + n);
 }
 
 mtmd_bitmap * mtmd_bitmap_init_lazy(const mtmd_context * ctx,

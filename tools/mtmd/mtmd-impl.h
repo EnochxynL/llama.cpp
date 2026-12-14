@@ -874,6 +874,14 @@ static inline const std::vector<int> & mtmd_suffix_rows(mtmd_suffix_type type) {
 //     Memory layout: RGBRGB...RGBRGB... (nt times)
 // For audio, only one channel is used, buf.size() == nx*ny
 //     nx will be n_frames and ny will be n_mel
+// optional caller-supplied encoder positions, block layout: dim k occupies data[k * n_patches]
+struct mtmd_positions_data {
+    int32_t n_dims = 0;
+    std::vector<int32_t> data;
+
+    bool empty() const { return data.empty(); }
+};
+
 struct mtmd_image_f32 {
     // marks the global view in e.g., DeepSeek-OCR Models
     bool add_viewsep = false;
@@ -889,8 +897,7 @@ struct mtmd_image_f32 {
     mtmd_suffix_type suffix_type = MTMD_SUFFIX_NONE;
 
     // optional caller-supplied positions, block layout, see mtmd_bitmap_set_positions()
-    std::vector<int32_t> positions;
-    int32_t positions_n_dims = 0;
+    mtmd_positions_data positions;
 
     // tile grid of the image group this entry belongs to
     // llava-next "anyres" (Granite4 Vision): the whole grid is encoded and assembled in a single graph
