@@ -1566,19 +1566,32 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
             } break;
         case PROJECTOR_TYPE_MAGEVL:
             {
-                // t, h, w in 2x2 block order, t is always 0 for an image
+                // t, h, w in 2x2 block order; t is 0 for an image
                 const int merge_ratio = hparams.n_merge;
                 const int pw = image_size_width  / patch_size / merge_ratio;
                 const int ph = image_size_height / patch_size / merge_ratio;
                 std::vector<int> positions(n_pos * 4, 0);
-                int ptr = 0;
-                for (int ty = 0; ty < ph; ty++) {
-                    for (int tx = 0; tx < pw; tx++) {
-                        for (int dy = 0; dy < merge_ratio; dy++) {
-                            for (int dx = 0; dx < merge_ratio; dx++) {
-                                positions[    num_patches + ptr] = ty * merge_ratio + dy;
-                                positions[2 * num_patches + ptr] = tx * merge_ratio + dx;
-                                ptr++;
+
+                // optional caller-supplied positions replace the default dense grid
+                const std::vector<int32_t> & sup = imgs.entries[0].positions;
+                if (!sup.empty()) {
+                    const int n_dims = (int) imgs.entries[0].positions_n_dims;
+                    if (n_dims != 4 || sup.size() != (size_t) n_pos * 4) {
+                        LOG_ERR("%s: positions mismatch: expected 4 dims and %zu values, got %d dims and %zu values\n",
+                                __func__, (size_t) n_pos * 4, n_dims, sup.size());
+                        return false;
+                    }
+                    positions.assign(sup.begin(), sup.end());
+                } else {
+                    int ptr = 0;
+                    for (int ty = 0; ty < ph; ty++) {
+                        for (int tx = 0; tx < pw; tx++) {
+                            for (int dy = 0; dy < merge_ratio; dy++) {
+                                for (int dx = 0; dx < merge_ratio; dx++) {
+                                    positions[    num_patches + ptr] = ty * merge_ratio + dy;
+                                    positions[2 * num_patches + ptr] = tx * merge_ratio + dx;
+                                    ptr++;
+                                }
                             }
                         }
                     }
@@ -3049,26 +3062,6 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
             } break;
         default:
             GGML_ABORT("Unknown projector type");
-    }
-
-    // caller-supplied positions replace the per-projector default
-    if (!imgs.entries[0].positions.empty()) {
-        ggml_tensor * pos_t = ggml_graph_get_tensor(gf, "positions");
-        if (pos_t == nullptr) {
-            LOG_ERR("%s: positions supplied but the graph has no positions input\n", __func__);
-            return false;
-        }
-        const int n_dims = (int) imgs.entries[0].positions_n_dims;
-        const int n_patches_sup = (int) imgs.entries[0].positions.size() / n_dims;
-        if (n_dims <= 0 || ggml_nelements(pos_t) != (int64_t) imgs.entries[0].positions.size() ||
-                n_patches_sup != num_patches) {
-            LOG_ERR("%s: positions mismatch: tensor has %lld values, supplied %zu (n_dims=%d, n_patches=%d, model expects %d patches)\n",
-                    __func__, (long long) ggml_nelements(pos_t), imgs.entries[0].positions.size(),
-                    n_dims, n_patches_sup, num_patches);
-            return false;
-        }
-        std::vector<int32_t> v(imgs.entries[0].positions.begin(), imgs.entries[0].positions.end());
-        set_input_i32("positions", v);
     }
 
     mtmd_backend_cpu_set_n_threads(backends.backend_cpu, params->n_threads);
