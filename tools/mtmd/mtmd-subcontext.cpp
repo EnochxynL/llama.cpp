@@ -1573,7 +1573,7 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
                 std::vector<int> positions(n_pos * 4, 0);
 
                 // optional caller-supplied positions replace the default dense grid
-                const mtmd_positions_data & sup = imgs.entries[0].positions;
+                const mtmd_positions_owned & sup = imgs.entries[0].positions;
                 if (!sup.empty()) {
                     if (sup.n_dims != 4 || sup.data.size() != (size_t) n_pos * 4) {
                         LOG_ERR("%s: positions mismatch: expected 4 dims and %zu values, got %d dims and %zu values\n",

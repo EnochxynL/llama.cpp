@@ -205,7 +205,7 @@ struct mtmd_bitmap {
     bool mergeable = false; // [QWEN_VIDEO] set only on frames of the same video
     bool is_video  = false; // see mtmd_bitmap_set_is_video()
     std::string transcript; // see mtmd_bitmap_set_transcript()
-    mtmd_positions_data positions; // optional, see mtmd_bitmap_set_positions()
+    mtmd_positions_owned positions; // optional, see mtmd_bitmap_set_positions()
 
     // lazy-loaded bitmap
     mtmd_bitmap_lazy_callback lazy_callback = nullptr;
