@@ -230,6 +230,15 @@ struct mtmd_positions {
 
 MTMD_API void mtmd_bitmap_set_positions(mtmd_bitmap * bitmap, const mtmd_positions * positions);
 
+// optional: split the token run of a media into parts and put text between them
+// n_tokens of the parts must add up to the token count of the media
+struct mtmd_bitmap_text_part {
+    int32_t n_tokens;   // media tokens of this part
+    const char * text;  // text before the part, may be NULL
+};
+
+MTMD_API void mtmd_bitmap_set_text_parts(mtmd_bitmap * bitmap, const mtmd_bitmap_text_part * parts, size_t n_parts);
+
 // mtmd_bitmap lazy
 //
 // this is a special bitmap that:

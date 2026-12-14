@@ -206,6 +206,7 @@ struct mtmd_bitmap {
     bool is_video  = false; // see mtmd_bitmap_set_is_video()
     std::string transcript; // see mtmd_bitmap_set_transcript()
     mtmd_positions_owned positions; // optional, see mtmd_bitmap_set_positions()
+    std::vector<mtmd_bitmap_text_part> text_parts; // optional, see mtmd_bitmap_set_text_parts()
 
     // lazy-loaded bitmap
     mtmd_bitmap_lazy_callback lazy_callback = nullptr;
@@ -280,13 +281,35 @@ enum mtmd_pos_type {
 };
 
 
+// one media encoded once, exposed as several token runs so text can sit between them
+// (e.g. a codec-native canvas whose patches come from different timestamps)
+struct mtmd_image_split {
+    std::string id;
+    uint32_t nx = 0;
+    uint32_t ny = 0;
+    mtmd_pos_type pos = MTMD_POS_TYPE_NORMAL;
+    uint32_t n_tokens = 0;
+    mtmd_image_f32_batch batch_f32; // the whole media, encoded by the first encode
+    std::vector<float> embd;        // filled by that first encode
+};
+
 struct mtmd_image_tokens {
     uint32_t nx = 0; // number of tokens in x direction
     uint32_t ny = 0; // number of tokens in y direction
     mtmd_pos_type pos = MTMD_POS_TYPE_NORMAL;
     uint32_t image_idx = 0; // 0-based position of this image among image chunks in the prompt(used by pos == MTMD_POS_TYPE_HUNYUANVL)
     uint32_t n_temporal_merge = 1; // for qwen-vl style temporal merge
+
+    // a slice of a media encoded once: the rows [row_begin, row_begin + slice_tokens) of it,
+    // batch_f32 of this object is unused when split is set
+    std::shared_ptr<mtmd_image_split> split;
+    uint32_t row_begin = 0;
+    uint32_t slice_tokens = 0;
+
     uint32_t n_tokens() const {
+        if (split) {
+            return slice_tokens;
+        }
         if (pos == MTMD_POS_TYPE_HUNYUANVL) {
             // [BOI] [row0 tokens + newline] ... [row(ny-1) tokens + newline] [EOI]
             return (nx + 1) * ny + 2;
@@ -316,6 +339,9 @@ struct mtmd_image_tokens {
 
     // true if one of entries in batch_f32 is a placeholder
     bool is_placeholder() const {
+        if (split) {
+            return false; // the batch of a split lives in the owner
+        }
         for (const auto & entry : batch_f32.entries) {
             if (entry.is_placeholder()) {
                 return true;
@@ -333,6 +359,9 @@ struct mtmd_image_tokens {
     }
 
     bool can_batch_with(const mtmd_image_tokens & other) {
+        if (split || other.split) {
+            return split && other.split && split->id == other.split->id;
+        }
         // a canvas chunk holds a whole image group, its layout is not given by nx/ny alone
         return nx == other.nx && ny == other.ny && pos == other.pos && pos != MTMD_POS_TYPE_CANVAS;
     }
@@ -344,6 +373,9 @@ struct mtmd_image_tokens {
             pos,
             image_idx,
             n_temporal_merge,
+            split,
+            row_begin,
+            slice_tokens,
             batch_f32.clone(),
             id
         };
@@ -2165,13 +2197,56 @@ struct mtmd_tokenizer {
                 LOG_DBG("image_tokens->ny = %d\n", image_tokens->ny);
                 LOG_DBG("batch_f32 size = %d\n", (int)image_tokens->batch_f32.entries.size());
 
-                mtmd_input_chunk chunk{
-                    MTMD_INPUT_CHUNK_TYPE_IMAGE,
-                    {}, // text tokens
-                    std::move(image_tokens),
-                    nullptr, // audio tokens
-                };
-                cur.entries.emplace_back(std::move(chunk));
+                const auto & text_parts = bitmaps[0]->text_parts;
+                if (text_parts.empty()) {
+                    mtmd_input_chunk chunk{
+                        MTMD_INPUT_CHUNK_TYPE_IMAGE,
+                        {}, // text tokens
+                        std::move(image_tokens),
+                        nullptr, // audio tokens
+                    };
+                    cur.entries.emplace_back(std::move(chunk));
+                } else {
+                    size_t n_sum = 0;
+                    for (const auto & part : text_parts) {
+                        if (part.n_tokens <= 0) {
+                            LOG_ERR("%s: text part with %d tokens\n", __func__, part.n_tokens);
+                            return 2;
+                        }
+                        n_sum += (size_t) part.n_tokens;
+                    }
+                    if (n_sum != n_tokens) {
+                        LOG_ERR("%s: text parts add up to %zu tokens, the media has %zu\n", __func__, n_sum, n_tokens);
+                        return 2;
+                    }
+                    auto split = std::make_shared<mtmd_image_split>();
+                    split->id = mtmd_format("split_%d", n_images_added);
+                    split->nx = image_tokens->nx;
+                    split->ny = image_tokens->ny;
+                    split->pos = image_tokens->pos;
+                    split->n_tokens = (uint32_t) n_tokens;
+                    split->batch_f32 = std::move(image_tokens->batch_f32);
+                    image_tokens->split = split;
+                    const mtmd_image_tokens base = image_tokens->clone();
+                    uint32_t row_begin = 0;
+                    for (const auto & part : text_parts) {
+                        if (part.text != nullptr && part.text[0] != '\0') {
+                            add_text(part.text, false);
+                        }
+                        mtmd_image_tokens_ptr slice(new mtmd_image_tokens(base));
+                        slice->split = split;
+                        slice->row_begin = row_begin;
+                        slice->slice_tokens = (uint32_t) part.n_tokens;
+                        row_begin += (uint32_t) part.n_tokens;
+                        mtmd_input_chunk chunk{
+                            MTMD_INPUT_CHUNK_TYPE_IMAGE,
+                            {}, // text tokens
+                            std::move(slice),
+                            nullptr, // audio tokens
+                        };
+                        cur.entries.emplace_back(std::move(chunk));
+                    }
+                }
             }
 
             if (!ctx->img_end.empty()) {
@@ -2604,6 +2679,26 @@ static int32_t mtmd_encode_impl(mtmd_context * ctx, const mtmd_image_tokens * im
     }
 
     int n_embd_out = ctx->n_embd_out();
+
+    if (image_tokens->split) {
+        auto & split = *image_tokens->split;
+        if (split.embd.empty()) {
+            mtmd_image_tokens owner;
+            owner.nx = split.nx;
+            owner.ny = split.ny;
+            owner.pos = split.pos;
+            owner.batch_f32 = split.batch_f32.clone();
+            if (mtmd_encode_impl(ctx, &owner, split.embd) != 0) {
+                split.embd.clear();
+                return 1;
+            }
+        }
+        const size_t n_embd = split.embd.size() / split.n_tokens;
+        const size_t off = (size_t) image_tokens->row_begin * n_embd;
+        out_embd.assign(split.embd.begin() + off, split.embd.begin() + off + (size_t) image_tokens->slice_tokens * n_embd);
+        return 0;
+    }
+
     auto n_tokens_out = image_tokens->n_tokens();
     out_embd.resize((size_t)n_embd_out * n_tokens_out);
 
@@ -4971,6 +5066,14 @@ void mtmd_bitmap_set_positions(mtmd_bitmap * bitmap, const mtmd_positions * posi
     const size_t n = (size_t) positions->n_dims * positions->n_patches;
     bitmap->positions.n_dims = positions->n_dims;
     bitmap->positions.data.assign(positions->data, positions->data + n);
+}
+
+void mtmd_bitmap_set_text_parts(mtmd_bitmap * bitmap, const mtmd_bitmap_text_part * parts, size_t n_parts) {
+    bitmap->text_parts.clear();
+    if (parts == nullptr || n_parts < 2) {
+        return; // a single part needs no split
+    }
+    bitmap->text_parts.assign(parts, parts + n_parts);
 }
 
 mtmd_bitmap * mtmd_bitmap_init_lazy(const mtmd_context * ctx,
