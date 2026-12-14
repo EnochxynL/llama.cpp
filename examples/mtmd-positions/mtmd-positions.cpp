@@ -35,6 +35,7 @@ struct example_params {
     float temp = 0.7f; // <= 0 selects greedy
     bool raw_prompt = true;  // false: apply the chat template (not used by default)
     bool print_prompt = false;
+    bool markers_in_prompt = false; // the prompt already contains media markers
 };
 
 static void print_usage(const char * argv0) {
@@ -81,6 +82,7 @@ static bool parse_args(int argc, char ** argv, example_params & p) {
         else if (a == "--temp") { p.temp = (float) atof(next("--temp")); }
         else if (a == "--chat-template") { p.raw_prompt = false; }
         else if (a == "--print-prompt") { p.print_prompt = true; }
+        else if (a == "--markers-in-prompt") { p.markers_in_prompt = true; }
         else if (a == "-h" || a == "--help") { print_usage(argv[0]); exit(0); }
         else { fprintf(stderr, "error: unknown argument %s\n", a.c_str()); return false; }
     }
@@ -187,9 +189,11 @@ int main(int argc, char ** argv) {
 
     // media markers belong to the user message, so the assistant turn stays last
     std::string user_text = p.prompt;
-    for (size_t i = 0; i < bitmaps.size(); i++) {
-        user_text += " ";
-        user_text += mtmd_default_marker();
+    if (!p.markers_in_prompt) {
+        for (size_t i = 0; i < bitmaps.size(); i++) {
+            user_text += " ";
+            user_text += mtmd_default_marker();
+        }
     }
 
     std::string prompt = user_text;
